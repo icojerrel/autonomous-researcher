@@ -378,6 +378,7 @@ npm run dev  # Starts Vite dev server on port 5173
 # LLM Keys (at least one required)
 GOOGLE_API_KEY=<your_google_ai_studio_key>
 ANTHROPIC_API_KEY=<your_anthropic_key>
+OPENROUTER_API_KEY=<your_openrouter_key>  # For cost-effective access
 
 # Modal (required for GPU sandboxes)
 MODAL_TOKEN_ID=<your_modal_token_id>
@@ -402,6 +403,16 @@ AI_RESEARCHER_ENABLE_EVENTS=1
    - Requires: `ANTHROPIC_API_KEY`
    - Uses: `anthropic` SDK
    - Features: Extended thinking, structured outputs
+
+3. **OpenRouter Models** (cost-effective alternatives):
+   - Requires: `OPENROUTER_API_KEY`
+   - Uses: `openai` SDK with OpenRouter base URL
+   - Available models:
+     - `openrouter/google/gemini-2.0-flash-exp` - Free/very cheap Gemini
+     - `openrouter/anthropic/claude-3.5-sonnet` - Claude at reduced cost
+     - `openrouter/deepseek/deepseek-chat` - Ultra-cheap, capable model
+     - `openrouter/meta-llama/llama-3.1-70b-instruct` - Open source alternative
+   - Benefits: Cost savings, access to multiple models with one API key
 
 ### GPU Selection
 

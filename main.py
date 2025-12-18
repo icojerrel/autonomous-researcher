@@ -78,11 +78,21 @@ def main():
     parser.add_argument(
         "--model",
         type=str,
-        choices=["gemini-3-pro-preview", "claude-opus-4-5"],
+        choices=[
+            "gemini-3-pro-preview",
+            "claude-opus-4-5",
+            "openrouter/google/gemini-2.0-flash-exp",
+            "openrouter/anthropic/claude-3.5-sonnet",
+            "openrouter/deepseek/deepseek-chat",
+            "openrouter/meta-llama/llama-3.1-70b-instruct",
+        ],
         default="gemini-3-pro-preview",
         help=(
             "LLM model to use: "
-            "'gemini-3-pro-preview' (default) or 'claude-opus-4-5'."
+            "'gemini-3-pro-preview' (default), 'claude-opus-4-5', or "
+            "OpenRouter models like 'openrouter/google/gemini-2.0-flash-exp' (cheap/free), "
+            "'openrouter/anthropic/claude-3.5-sonnet', 'openrouter/deepseek/deepseek-chat', "
+            "'openrouter/meta-llama/llama-3.1-70b-instruct'."
         ),
     )
 

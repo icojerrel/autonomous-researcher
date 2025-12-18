@@ -22,11 +22,20 @@ This installs missing deps, starts the API + frontend, and opens the notebook. I
 - **LLM key** (at least one):
   - Google AI Studio: `GOOGLE_API_KEY` (for Gemini 3 Pro)
   - Anthropic: `ANTHROPIC_API_KEY` (for Claude Opus 4.5)
+  - **OpenRouter: `OPENROUTER_API_KEY` (for cost-effective access to multiple models)**
 - **Modal tokens**: `MODAL_TOKEN_ID` and `MODAL_TOKEN_SECRET` (for GPU sandboxes)
 - Add them to `.env` in the repo root, or paste them into the web prompt when asked.
 
 ## Model Selection
-Choose between **Gemini 3 Pro** and **Claude Opus 4.5** from the dropdown in the web UI, or via CLI with `--model`.
+Choose between:
+- **Gemini 3 Pro** (default) or **Claude Opus 4.5** via direct APIs
+- **OpenRouter models** for cost savings:
+  - `openrouter/google/gemini-2.0-flash-exp` - Free/very cheap Gemini
+  - `openrouter/anthropic/claude-3.5-sonnet` - Claude at lower cost
+  - `openrouter/deepseek/deepseek-chat` - Ultra-cheap, capable model
+  - `openrouter/meta-llama/llama-3.1-70b-instruct` - Open source alternative
+
+Select from the dropdown in the web UI, or via CLI with `--model`.
 
 ## Optional CLI
 Prefer the terminal?

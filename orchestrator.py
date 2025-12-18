@@ -530,6 +530,15 @@ def run_orchestrator_loop(
             default_gpu=default_gpu,
             max_parallel_experiments=max_parallel_experiments,
         )
+    elif model.startswith("openrouter/"):
+        _run_openrouter_orchestrator_loop(
+            research_task=research_task,
+            num_initial_agents=num_initial_agents,
+            max_rounds=max_rounds,
+            default_gpu=default_gpu,
+            max_parallel_experiments=max_parallel_experiments,
+            model=model,
+        )
     else:
         _run_gemini_orchestrator_loop(
             research_task=research_task,
@@ -1239,6 +1248,217 @@ def _run_gemini_orchestrator_loop(
         print_panel(final_text, "Final Paper", "bold green")
         log_step("ORCH_FINAL", "Final paper generated.")
         emit_event("ORCH_PAPER", {"content": final_text})
+    except Exception as e:
+        print_status(f"Failed to generate final paper: {e}", "error")
+        logger.error(f"Failed to generate final paper: {e}")
+
+
+def _run_openrouter_orchestrator_loop(
+    research_task: str,
+    num_initial_agents: int,
+    max_rounds: int,
+    default_gpu: Optional[str],
+    max_parallel_experiments: int,
+    model: str,
+) -> None:
+    """Run the orchestrator loop using OpenRouter (OpenAI-compatible API)."""
+    from openai import OpenAI
+
+    # Extract the actual model name from "openrouter/provider/model" format
+    model_name = model.replace("openrouter/", "")
+    print_status(f"Using OpenRouter model: {model_name}", "info")
+
+    # Initialize OpenAI client with OpenRouter base URL
+    client = OpenAI(
+        base_url="https://openrouter.ai/api/v1",
+        api_key=os.environ["OPENROUTER_API_KEY"],
+    )
+
+    system_prompt = _build_orchestrator_system_prompt(
+        num_initial_agents=num_initial_agents,
+        max_rounds=max_rounds,
+        default_gpu_hint=default_gpu,
+        max_parallel_experiments=max_parallel_experiments,
+    )
+
+    # Build tool definition in OpenAI format
+    tools = [{
+        "type": "function",
+        "function": {
+            "name": "run_researcher",
+            "description": (
+                "Launch a single-researcher agent to verify a hypothesis. "
+                "Returns the full transcript (stdout/stderr) of the experiment, "
+                "including the agent's reasoning, code, and results."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "hypothesis": {
+                        "type": "string",
+                        "description": "The hypothesis to verify (concise, testable)."
+                    },
+                    "gpu": {
+                        "type": "string",
+                        "description": "Optional GPU type (e.g., 'T4', 'A10G', 'A100', 'any')."
+                    }
+                },
+                "required": ["hypothesis"]
+            }
+        }
+    }]
+
+    # Initial conversation
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {
+            "role": "user",
+            "content": (
+                f"High-level research task:\n{research_task}\n\n"
+                "Begin by decomposing this into concrete hypotheses and planning "
+                "which ones require empirical validation. When appropriate, "
+                "use the run_researcher tool to test hypotheses."
+            )
+        }
+    ]
+
+    all_experiments: List[Dict[str, Any]] = []
+    round_num = 0
+
+    for round_num in range(1, max_rounds + 1):
+        print_status(f"Orchestration Round {round_num}...", "bold cyan")
+
+        try:
+            # Call OpenRouter API
+            response = client.chat.completions.create(
+                model=model_name,
+                messages=messages,
+                tools=tools,
+                tool_choice="auto",
+                max_tokens=16000,
+            )
+        except Exception as e:
+            print_status(f"API Error: {e}", "error")
+            logger.error(f"API Error: {e}")
+            break
+
+        assistant_message = response.choices[0].message
+
+        # Display assistant's message if present
+        if assistant_message.content:
+            print_panel(assistant_message.content, "Orchestrator Message", "bold magenta")
+            log_step("ORCH_MESSAGE", assistant_message.content)
+            emit_event("ORCH_THOUGHT", {"thought": assistant_message.content})
+
+            # Check for completion signal
+            if "[DONE]" in assistant_message.content:
+                print_status("Orchestrator signaled completion.", "success")
+                # Extract final paper from content
+                final_paper = assistant_message.content
+                print_panel(final_paper, "Final Paper", "bold green")
+                log_step("ORCH_FINAL", "Final paper generated.")
+                emit_event("ORCH_PAPER", {"content": final_paper})
+                return
+
+        # Add assistant message to history
+        messages.append({
+            "role": "assistant",
+            "content": assistant_message.content,
+            "tool_calls": assistant_message.tool_calls
+        })
+
+        # Process tool calls if present
+        if not assistant_message.tool_calls:
+            print_status(
+                "No tool calls in this round; requesting final paper...", "info"
+            )
+            break
+
+        # Execute tool calls (experiments)
+        for tool_call in assistant_message.tool_calls:
+            fn_name = tool_call.function.name
+            try:
+                fn_args = json.loads(tool_call.function.arguments)
+            except json.JSONDecodeError:
+                fn_args = {}
+
+            print_panel(f"{fn_name}({fn_args})", "Tool Call", "code")
+            log_step("ORCH_TOOL", f"{fn_name}({fn_args})")
+            emit_event("ORCH_EXPERIMENT_LAUNCHED", {"tool": fn_name, "args": fn_args})
+
+            if fn_name == "run_researcher":
+                hypothesis = fn_args.get("hypothesis", "")
+                gpu = fn_args.get("gpu", default_gpu)
+
+                # Launch the experiment
+                result = launch_single_agent_experiment(hypothesis, gpu, model)
+
+                # Track experiment
+                all_experiments.append({
+                    "hypothesis": hypothesis,
+                    "gpu": gpu,
+                    "transcript": result
+                })
+
+                # Clean transcript for LLM
+                cleaned_result = _clean_transcript_for_llm(result)
+            else:
+                cleaned_result = (
+                    f"Unsupported tool '{fn_name}'. "
+                    "Only 'run_researcher' is available."
+                )
+
+            # Truncate long outputs
+            if isinstance(cleaned_result, str) and len(cleaned_result) > 30000:
+                cleaned_result = (
+                    cleaned_result[:15000]
+                    + "\n...[TRUNCATED]...\n"
+                    + cleaned_result[-15000:]
+                )
+
+            print_panel(cleaned_result, "Experiment Result", "result")
+            log_step("ORCH_RESULT", "Experiment completed")
+            emit_event("ORCH_EXPERIMENT_COMPLETE", {"result": cleaned_result})
+
+            # Add tool result to message history
+            messages.append({
+                "role": "tool",
+                "tool_call_id": tool_call.id,
+                "name": fn_name,
+                "content": cleaned_result
+            })
+
+        print_status(
+            f"Round {round_num} complete. {len(all_experiments)} experiments run so far.",
+            "dim",
+        )
+        log_step("ORCH_SUMMARY", f"{len(all_experiments)} experiments run so far")
+
+    # Safety net: if we exited the loop without an explicit [DONE], ask for the final paper now.
+    print_status(
+        "Orchestrator loop ended without explicit [DONE]. Requesting final paper...",
+        "bold yellow",
+    )
+    messages.append({
+        "role": "user",
+        "content": (
+            "Using everything above (including all transcripts and notes), "
+            "write the final Arxiv-style paper as specified in the system prompt. "
+            "When you are finished, end with a line containing only [DONE]."
+        )
+    })
+
+    try:
+        response = client.chat.completions.create(
+            model=model_name,
+            messages=messages,
+            max_tokens=16000,
+        )
+
+        final_paper = response.choices[0].message.content
+        print_panel(final_paper, "Final Paper", "bold green")
+        log_step("ORCH_FINAL", "Final paper generated.")
+        emit_event("ORCH_PAPER", {"content": final_paper})
     except Exception as e:
         print_status(f"Failed to generate final paper: {e}", "error")
         logger.error(f"Failed to generate final paper: {e}")

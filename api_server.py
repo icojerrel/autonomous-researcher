@@ -42,6 +42,7 @@ class UserCredentials(BaseModel):
     """API credentials passed per-request for multi-user deployments."""
     google_api_key: Optional[str] = Field(None, description="Google AI Studio API key")
     anthropic_api_key: Optional[str] = Field(None, description="Anthropic API key")
+    openrouter_api_key: Optional[str] = Field(None, description="OpenRouter API key")
     modal_token_id: Optional[str] = Field(None, description="Modal token ID")
     modal_token_secret: Optional[str] = Field(None, description="Modal token secret")
 
@@ -210,6 +211,10 @@ class CredentialStatus(BaseModel):
         ...,
         description="True when ANTHROPIC_API_KEY is set to a non-placeholder value.",
     )
+    has_openrouter_api_key: bool = Field(
+        ...,
+        description="True when OPENROUTER_API_KEY is set to a non-placeholder value.",
+    )
     has_modal_token: bool = Field(
         ...,
         description="True when both MODAL_TOKEN_ID and MODAL_TOKEN_SECRET are set.",
@@ -224,6 +229,9 @@ class CredentialUpdateRequest(BaseModel):
     )
     anthropic_api_key: Optional[str] = Field(
         None, description="Anthropic API key from https://console.anthropic.com"
+    )
+    openrouter_api_key: Optional[str] = Field(
+        None, description="OpenRouter API key from https://openrouter.ai/keys"
     )
     modal_token_id: Optional[str] = Field(
         None, description="Modal token ID from https://modal.com/settings/tokens"
@@ -347,11 +355,13 @@ def _credential_status() -> CredentialStatus:
     """Summarize which credentials are available."""
     has_google = _env_value_present(os.environ.get("GOOGLE_API_KEY"))
     has_anthropic = _env_value_present(os.environ.get("ANTHROPIC_API_KEY"))
+    has_openrouter = _env_value_present(os.environ.get("OPENROUTER_API_KEY"))
     has_modal_id = _env_value_present(os.environ.get("MODAL_TOKEN_ID"))
     has_modal_secret = _env_value_present(os.environ.get("MODAL_TOKEN_SECRET"))
     return CredentialStatus(
         has_google_api_key=has_google,
         has_anthropic_api_key=has_anthropic,
+        has_openrouter_api_key=has_openrouter,
         has_modal_token=has_modal_id and has_modal_secret,
     )
 
@@ -533,6 +543,9 @@ def _stream_subprocess(
         if credentials.anthropic_api_key:
             env["ANTHROPIC_API_KEY"] = credentials.anthropic_api_key
             print(f"[DEBUG] Set ANTHROPIC_API_KEY from request (len={len(credentials.anthropic_api_key)})", file=sys.stderr)
+        if credentials.openrouter_api_key:
+            env["OPENROUTER_API_KEY"] = credentials.openrouter_api_key
+            print(f"[DEBUG] Set OPENROUTER_API_KEY from request (len={len(credentials.openrouter_api_key)})", file=sys.stderr)
         if credentials.modal_token_id:
             env["MODAL_TOKEN_ID"] = credentials.modal_token_id
             print(f"[DEBUG] Set MODAL_TOKEN_ID from request (len={len(credentials.modal_token_id)})", file=sys.stderr)
@@ -671,6 +684,8 @@ def update_credentials(req: CredentialUpdateRequest) -> CredentialStatus:
             _persist_env("GOOGLE_API_KEY", req.google_api_key.strip())
         if req.anthropic_api_key and req.anthropic_api_key.strip():
             _persist_env("ANTHROPIC_API_KEY", req.anthropic_api_key.strip())
+        if req.openrouter_api_key and req.openrouter_api_key.strip():
+            _persist_env("OPENROUTER_API_KEY", req.openrouter_api_key.strip())
         if req.modal_token_id and req.modal_token_id.strip():
             _persist_env("MODAL_TOKEN_ID", req.modal_token_id.strip())
         if req.modal_token_secret and req.modal_token_secret.strip():

@@ -37,7 +37,7 @@ export function LabNotebook() {
     modalTokenId: "",
     modalTokenSecret: "",
   });
-  const [selectedModel, setSelectedModel] = useState<"gemini-3-pro-preview" | "claude-opus-4-5">("gemini-3-pro-preview");
+  const [selectedModel, setSelectedModel] = useState<string>("gemini-3-pro-preview");
   const [showCredentialPrompt, setShowCredentialPrompt] = useState(false);
   const [pendingRun, setPendingRun] = useState<PendingRun | null>(null);
   const [isCheckingCredentials, setIsCheckingCredentials] = useState(false);
@@ -103,9 +103,10 @@ export function LabNotebook() {
       // Check if the required key for the selected model is available
       const needsGoogleKey = selectedModel === "gemini-3-pro-preview" && !status.hasGoogleApiKey;
       const needsAnthropicKey = selectedModel === "claude-opus-4-5" && !status.hasAnthropicApiKey;
+      const needsOpenRouterKey = selectedModel.startsWith("openrouter/") && !status.hasOpenRouterApiKey;
       const needsModalToken = !status.hasModalToken;
 
-      if (needsGoogleKey || needsAnthropicKey || needsModalToken) {
+      if (needsGoogleKey || needsAnthropicKey || needsOpenRouterKey || needsModalToken) {
         setPendingRun({ mode, config });
         setShowCredentialPrompt(true);
         return;
@@ -139,7 +140,11 @@ export function LabNotebook() {
       // Check if we have the required key for the selected model
       const hasRequiredLLMKey = selectedModel === "gemini-3-pro-preview"
         ? status.hasGoogleApiKey
-        : status.hasAnthropicApiKey;
+        : selectedModel === "claude-opus-4-5"
+        ? status.hasAnthropicApiKey
+        : selectedModel.startsWith("openrouter/")
+        ? status.hasOpenRouterApiKey
+        : false;
 
       if (hasRequiredLLMKey && status.hasModalToken) {
         setShowCredentialPrompt(false);
@@ -150,7 +155,11 @@ export function LabNotebook() {
           startExperiment(nextRun.mode, nextRun.config);
         }
       } else {
-        const modelName = selectedModel === "gemini-3-pro-preview" ? "Google" : "Anthropic";
+        const modelName = selectedModel === "gemini-3-pro-preview"
+          ? "Google"
+          : selectedModel === "claude-opus-4-5"
+          ? "Anthropic"
+          : "OpenRouter";
         setCredentialPromptError(`We still need the ${modelName} API key and Modal token to start a run with the selected model.`);
       }
     } catch (err) {
@@ -252,11 +261,17 @@ export function LabNotebook() {
                                     <div className="h-4 w-[1px] bg-[#333]" />
                                     <select
                                         value={selectedModel}
-                                        onChange={(e) => setSelectedModel(e.target.value as "gemini-3-pro-preview" | "claude-opus-4-5")}
+                                        onChange={(e) => setSelectedModel(e.target.value)}
                                         className="bg-transparent text-[#86868b] text-xs font-medium focus:outline-none cursor-pointer hover:text-white transition-colors"
                                     >
                                         <option value="gemini-3-pro-preview">Gemini 3 Pro</option>
                                         <option value="claude-opus-4-5">Claude Opus 4.5</option>
+                                        <optgroup label="OpenRouter (Cost-Effective)">
+                                            <option value="openrouter/google/gemini-2.0-flash-exp">Gemini 2.0 Flash (Free/Cheap)</option>
+                                            <option value="openrouter/anthropic/claude-3.5-sonnet">Claude 3.5 Sonnet</option>
+                                            <option value="openrouter/deepseek/deepseek-chat">DeepSeek Chat (Very Cheap)</option>
+                                            <option value="openrouter/meta-llama/llama-3.1-70b-instruct">Llama 3.1 70B</option>
+                                        </optgroup>
                                     </select>
                                 </div>
 

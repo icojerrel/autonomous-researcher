@@ -350,6 +350,8 @@ def run_experiment_loop(hypothesis: str, test_mode: bool = False, model: str = "
     # Branch based on model selection
     if model == "claude-opus-4-5":
         _run_claude_experiment_loop(hypothesis, gpu_hint)
+    elif model.startswith("openrouter/"):
+        _run_openrouter_experiment_loop(hypothesis, gpu_hint, model)
     else:
         _run_gemini_experiment_loop(hypothesis, gpu_hint)
 
@@ -821,5 +823,159 @@ def _run_gemini_experiment_loop(hypothesis: str, gpu_hint: str):
                 final_text += part.text
         
         print_panel(final_text, "Final Report", "bold green")
+    finally:
+        _close_shared_sandbox()
+
+
+def _run_openrouter_experiment_loop(hypothesis: str, gpu_hint: str, model: str):
+    """Run the experiment loop using OpenRouter (OpenAI-compatible API)."""
+    from openai import OpenAI
+
+    # Extract the actual model name from "openrouter/provider/model" format
+    model_name = model.replace("openrouter/", "")
+    print_status(f"Using OpenRouter model: {model_name}", "info")
+
+    # Initialize OpenAI client with OpenRouter base URL
+    client = OpenAI(
+        base_url="https://openrouter.ai/api/v1",
+        api_key=os.environ["OPENROUTER_API_KEY"],
+    )
+
+    system_prompt = _build_system_prompt(gpu_hint)
+
+    # Build tool definition in OpenAI format
+    tools = [{
+        "type": "function",
+        "function": {
+            "name": "execute_in_sandbox",
+            "description": (
+                "Executes Python code inside a persistent Modal Sandbox. "
+                "The sandbox has numpy, pandas, torch, scikit-learn, and matplotlib installed. "
+                "Returns the exit code, stdout, and stderr from the execution."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "code": {
+                        "type": "string",
+                        "description": "The Python code to execute in the sandbox."
+                    }
+                },
+                "required": ["code"]
+            }
+        }
+    }]
+
+    # Initial conversation
+    messages = [
+        {"role": "system", "content": system_prompt},
+        {"role": "user", "content": f"Hypothesis: {hypothesis}"}
+    ]
+
+    max_steps = 10
+
+    for step in range(1, max_steps + 1):
+        print_status(f"Step {step}...", "dim")
+
+        try:
+            # Call OpenRouter API
+            response = client.chat.completions.create(
+                model=model_name,
+                messages=messages,
+                tools=tools,
+                tool_choice="auto",
+                max_tokens=8000,
+            )
+        except Exception as e:
+            print_status(f"API Error: {e}", "error")
+            logger.error(f"API Error: {e}")
+            break
+
+        assistant_message = response.choices[0].message
+
+        # Display assistant's message if present
+        if assistant_message.content:
+            print_panel(assistant_message.content, "Agent Message", "info")
+            log_step("MODEL", assistant_message.content)
+
+            # Check for completion signal
+            if "[DONE]" in assistant_message.content:
+                print_status("Agent signaled completion.", "success")
+                break
+
+        # Add assistant message to history
+        messages.append({
+            "role": "assistant",
+            "content": assistant_message.content,
+            "tool_calls": assistant_message.tool_calls
+        })
+
+        # Process tool calls if present
+        if not assistant_message.tool_calls:
+            print_status(
+                "No tool calls in this step; assuming experiment is complete.", "info"
+            )
+            break
+
+        # Execute each tool call
+        for tool_call in assistant_message.tool_calls:
+            fn_name = tool_call.function.name
+            try:
+                fn_args = json.loads(tool_call.function.arguments)
+            except json.JSONDecodeError:
+                fn_args = {}
+
+            print_panel(f"{fn_name}({fn_args})", "Tool Call", "code")
+            log_step("TOOL_CALL", f"{fn_name}({fn_args})")
+            emit_event("AGENT_TOOL", {"tool": fn_name, "args": fn_args})
+
+            if fn_name == "execute_in_sandbox":
+                result = execute_in_sandbox(**fn_args)
+            else:
+                result = (
+                    f"Unsupported tool '{fn_name}'. "
+                    "Only 'execute_in_sandbox' is available."
+                )
+
+            # Truncate long outputs
+            if isinstance(result, str) and len(result) > 20000:
+                result = (
+                    result[:10000]
+                    + "\n...[TRUNCATED]...\n"
+                    + result[-10000:]
+                )
+
+            print_panel(result, "Tool Result", "result")
+            log_step("TOOL_RESULT", "Executed")
+            emit_event("AGENT_TOOL_RESULT", {"tool": fn_name, "result": result})
+
+            # Add tool result to message history
+            messages.append({
+                "role": "tool",
+                "tool_call_id": tool_call.id,
+                "name": fn_name,
+                "content": result
+            })
+
+    # Final report generation
+    try:
+        print_status("Generating Final Report...", "bold green")
+        messages.append({
+            "role": "user",
+            "content": (
+                "Generate a concise, information-dense report that explains "
+                "how you tested the hypothesis, what you observed, and your "
+                "final conclusion."
+            )
+        })
+
+        response = client.chat.completions.create(
+            model=model_name,
+            messages=messages,
+            max_tokens=8000,
+        )
+
+        final_report = response.choices[0].message.content
+        print_panel(final_report, "Final Report", "bold green")
     finally:
         _close_shared_sandbox()
